@@ -5,7 +5,7 @@ let refreshPromise = null;
 function isAuthUrl(url) {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" && !parsed.port && parsed.hostname.toLowerCase() === "sts.slai.edu.cn";
+    return parsed.protocol === "https:" && !parsed.port && !parsed.username && !parsed.password && parsed.hostname.toLowerCase() === "sts.slai.edu.cn";
   } catch {
     return false;
   }
@@ -14,7 +14,7 @@ function isAuthUrl(url) {
 function isPortalUrl(url) {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" && !parsed.port && parsed.hostname.toLowerCase() === "stu.slai.edu.cn";
+    return parsed.protocol === "https:" && !parsed.port && !parsed.username && !parsed.password && parsed.hostname.toLowerCase() === "stu.slai.edu.cn";
   } catch {
     return false;
   }
@@ -100,13 +100,30 @@ async function waitForReader(tabId, method, accept, timeoutMs = 10000) {
   return value;
 }
 
-async function collectSwipePages(tabId, queryDate, budget = { pages: 0 }, window = attendanceWindow(queryDate)) {
+// A date-only end includes that civil day. Before 05:00 we need both the
+// previous date and today. Pin the end to this pass, then re-query at midnight.
+function recentRange(observation, details, requiredEndDate) {
+  const { filterStartDate: start, filterEndDate: end, hasActiveDateFilter, hasSingleDateFilter } = observation || {};
+  if (!hasActiveDateFilter && !hasSingleDateFilter && !start && !end) return '';
+  if (hasSingleDateFilter || !Number.isFinite(timestampMs(start + ' 00:00:00')) ||
+      !Number.isFinite(timestampMs(end + ' 00:00:00'))) {
+    throw readerError('SWIPE_FILTERED', '无法确定历史页的唯一日期范围', { ...details, requiredEndDate, filterIssue: 'unrecognized' });
+  }
+  if (start > details.queryDate || end < requiredEndDate) {
+    throw readerError('SWIPE_FILTERED', '历史页日期未覆盖本次考勤', { ...details, requiredEndDate, filterIssue: 'coverage' });
+  }
+  return start + '/' + end;
+}
+
+async function collectSwipePages(tabId, queryDate, budget = { pages: 0 }, window = attendanceWindow(queryDate), { recent = false, requiredEndDate = localDateKey(), onHistoryRead } = {}) {
   const records = new Map();
   const visited = new Set();
   let previous = null;
   let rowsRead = 0;
   let expectedTotal = null;
   let pageSizeConfigured = false;
+  let resizing = null;
+  let initialRange;
   for (let index = 0; index < 50; index++) {
     if (budget.pages >= 50) break;
     const deadline = Date.now() + 15000;
@@ -128,21 +145,39 @@ async function collectSwipePages(tabId, queryDate, budget = { pages: 0 }, window
           if (candidate?.pagination) {
             details.currentPage = candidate.pagination.current;
             details.pageRowCount = candidate.pagination.rowCount;
+            details.pageSize = candidate.pagination.pageSize;
           }
           if (candidate?.observation) {
             for (const field of ['tableState', 'filterStartDate', 'filterEndDate']) details[field] = candidate.observation[field];
           }
+          if (recent && candidate?.ready) {
+            const range = recentRange(candidate.observation, details, requiredEndDate);
+            initialRange ??= range;
+            if (range !== initialRange) {
+              throw readerError('SWIPE_FILTERED', '翻页期间历史页日期范围发生变化', { ...details, requiredEndDate, filterIssue: 'changed' });
+            }
+          }
+          // The selector changes before the asynchronous table response. A ready
+          // old 10-row table is not proof that 90-row pagination has taken effect.
+          if (resizing && (candidate?.pagination?.pageSize !== 90 ||
+              candidate.pagination.signature === resizing.signature ||
+              candidate.pagination.rowCount !== Math.min(90, candidate.pagination.total ?? 90))) {
+            await delay(250);
+            continue;
+          }
           if (candidate?.ready && candidate.pagination && (!previous ||
             (candidate.pagination.current === previous.current + 1 && candidate.pagination.signature !== previous.signature))) {
-            if (!previous && !pageSizeConfigured && candidate.pagination.canSetPageSize && budget.pages < 49) {
+            if (!previous && !pageSizeConfigured && candidate.pagination.canSetPageSize && candidate.pagination.hasNext && budget.pages < 49) {
               pageSizeConfigured = true;
               // Resizing makes another school request, with the same pacing and budget.
               await delay(1500);
               if (await runReader(tabId, 'setSwipePageSize') === true) {
+                resizing = { signature: candidate.pagination.signature };
                 budget.pages++;
                 continue;
               }
             }
+            resizing = null;
             page = candidate;
             break;
           }
@@ -155,10 +190,13 @@ async function collectSwipePages(tabId, queryDate, budget = { pages: 0 }, window
       }
       await delay(250);
     } while (Date.now() < deadline);
-    if (!page) throw lastReaderError ? withErrorDetails(lastReaderError, details) : readerError('SWIPE_TIMEOUT', '刷卡分页读取未完成', details);
+    if (!page) throw lastReaderError ? withErrorDetails(lastReaderError, details) : resizing ?
+      readerError('SWIPE_SIZE_TIMEOUT', '切换90条后未观察到对应完整表格', { ...details, operation: 'set_page_size', readerMethod: 'setSwipePageSize', expectedPageSize: 90 }) :
+      readerError('SWIPE_TIMEOUT', '刷卡分页读取未完成', details);
     const meta = page.pagination;
     budget.pages++;
     const pageDetails = { ...details, currentPage: meta.current, actualTotal: meta.total };
+    if (recent && !Number.isSafeInteger(meta.total)) throw readerError('SWIPE_TOTAL_MISSING', '历史记录页未识别到总条数，无法确认完整分页', pageDetails);
     if (visited.has(meta.signature) || (index === 0 && meta.current !== 1)) throw readerError('SWIPE_DUPLICATE', '刷卡分页重复', pageDetails);
     visited.add(meta.signature);
     if (expectedTotal === null) expectedTotal = meta.total;
@@ -170,6 +208,10 @@ async function collectSwipePages(tabId, queryDate, budget = { pages: 0 }, window
     }
     if (!meta.hasNext || (expectedTotal !== null && rowsRead >= expectedTotal)) {
       if (expectedTotal !== null && rowsRead !== expectedTotal) throw readerError('SWIPE_INCOMPLETE', '刷卡记录未读取完整', { ...pageDetails, rowsRead, expectedTotal });
+      if (recent) onHistoryRead?.({
+        start: details.filterStartDate, end: details.filterEndDate,
+        pages: meta.current, rows: rowsRead, pageSize: meta.pageSize
+      });
       return [...records.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     }
     if (budget.pages >= 50) break;
@@ -217,6 +259,13 @@ async function scrapeAttendance({ sourceTabId = null } = {}) {
 
     if (!attendanceUrl) throw readerError("ATTENDANCE_LINK_MISSING", "没有找到考勤入口");
     if (!isPortalUrl(attendanceUrl)) throw readerError("PORTAL_URL", "考勤地址无效");
+    // Discover the exact, logged-in student's history menu before leaving the
+    // portal. Never invent an unfiltered route by removing a daily-query ID.
+    const recentSwipeUrl = await runReader(tab.id, "findRecentSwipeUrl");
+    if (recentSwipeUrl !== null && (typeof recentSwipeUrl !== 'string' || !isPortalUrl(recentSwipeUrl) ||
+        !/^\/a(?:;JSESSIONID=[^/;]+)?\/edu\/acm\/swipe\/list$/.test(new URL(recentSwipeUrl).pathname))) {
+      throw readerError("SWIPE_URL", "进出历史入口地址无效");
+    }
     stage = "open_summary";
     if (tab.url !== attendanceUrl) {
       await chrome.tabs.update(tab.id, { url: attendanceUrl });
@@ -236,13 +285,14 @@ async function scrapeAttendance({ sourceTabId = null } = {}) {
     const { studentNumber, ready, ...summary } = data;
     attendanceData = summary;
     summaryUpdatedAt = new Date().toISOString();
-    if (!studentNumber) throw readerError("STUDENT_NUMBER_MISSING", "缺少查询明细所需的学号");
+    if (!recentSwipeUrl && !studentNumber) throw readerError("STUDENT_NUMBER_MISSING", "缺少查询明细所需的学号");
     stage = "open_swipes";
     const queryDate = attendanceDateKey();
     const window = attendanceWindow(queryDate);
     const queried = new Set();
     const records = new Map();
     const budget = { pages: 0 };
+    let history;
     // A school summary can switch calendar months at midnight, five hours
     // before our attendance month. Keep only a correctly labelled summary.
     if (summary.month === localDateKey().slice(0, 7) && summary.month !== queryDate.slice(0, 7)) {
@@ -251,28 +301,55 @@ async function scrapeAttendance({ sourceTabId = null } = {}) {
       attendanceData = { month: queryDate.slice(0, 7), days: matching ? cached.days : [] };
       summaryUpdatedAt = matching ? cached.summaryUpdatedAt : null;
     }
-    // Re-evaluate civil dates after each query: a refresh can cross midnight.
-    // The budget covers BOTH queries, not fifty pages per date.
-    while (true) {
-      if (attendanceDateKey() !== queryDate) throw readerError("ATTENDANCE_DAY_CHANGED", "读取期间已跨过05:00", { stage: "read_swipes" });
-      const civilDate = attendanceQueryDates().find(value => !queried.has(value));
-      if (!civilDate) break;
-      swipeQueryDate = civilDate;
-      if (budget.pages >= 50) throw readerError("SWIPE_LIMIT", "刷卡页数超过安全上限", { stage: "read_swipes", page: 50 });
-      if (queried.size) await delay(1500);
-      stage = "open_swipes";
-      const recordsUrl = attendanceUrl.replace(
-        /\/edu\/acm\/swipe\/attendList(?:[?#].*)?$/,
-        `/edu/acm/swipe/list?userNo=${encodeURIComponent(studentNumber)}&swipeDate=${civilDate}&pageSize=90`
-      );
-      if (recordsUrl !== attendanceUrl) {
-        await chrome.tabs.update(tab.id, { url: recordsUrl });
+    if (recentSwipeUrl) {
+      const historyUrl = new URL(recentSwipeUrl);
+      historyUrl.searchParams.set('pageSize', '90');
+      // Read every history page: a dorm-only/old-looking page does not prove
+      // that later pages contain no relevant campus records. Sorting is unknown.
+      // Re-read if midnight arrived during collection, still sharing the budget.
+      let firstQuery = true;
+      while (true) {
+        if (attendanceDateKey() !== queryDate) throw readerError("ATTENDANCE_DAY_CHANGED", "读取期间已跨过05:00", { stage: "read_swipes" });
+        const civilDate = localDateKey();
+        swipeQueryDate = queryDate;
+        if (budget.pages >= 50) throw readerError("SWIPE_LIMIT", "刷卡页数超过安全上限", { stage: "read_swipes", page: 50 });
+        if (!firstQuery) await delay(1500);
+        firstQuery = false;
+        stage = "open_swipes";
+        await chrome.tabs.update(tab.id, { url: historyUrl.href });
         tab = await waitForTab(tab.id, "/edu/acm/swipe/list");
         stage = "read_swipes";
-        for (const record of await collectSwipePages(tab.id, civilDate, budget, window)) records.set(record.timestamp + "|" + record.direction, record);
-        queried.add(civilDate);
-      } else {
-        throw readerError("SWIPE_ROUTE_MISSING", "无法确定今日明细地址");
+        const latest = await collectSwipePages(tab.id, queryDate, budget, window, {
+          recent: true, requiredEndDate: civilDate, onHistoryRead: result => { history = result; }
+        });
+        records.clear();
+        for (const record of latest) records.set(record.timestamp + "|" + record.direction, record);
+        if (localDateKey() === civilDate) break;
+      }
+    } else {
+      // Compatibility fallback: re-evaluate civil dates after each daily query.
+      // The budget covers BOTH dates, not fifty pages per date.
+      while (true) {
+        if (attendanceDateKey() !== queryDate) throw readerError("ATTENDANCE_DAY_CHANGED", "读取期间已跨过05:00", { stage: "read_swipes" });
+        const civilDate = attendanceQueryDates().find(value => !queried.has(value));
+        if (!civilDate) break;
+        swipeQueryDate = civilDate;
+        if (budget.pages >= 50) throw readerError("SWIPE_LIMIT", "刷卡页数超过安全上限", { stage: "read_swipes", page: 50 });
+        if (queried.size) await delay(1500);
+        stage = "open_swipes";
+        const recordsUrl = attendanceUrl.replace(
+          /\/edu\/acm\/swipe\/attendList(?:[?#].*)?$/,
+          `/edu/acm/swipe/list?userNo=${encodeURIComponent(studentNumber)}&swipeDate=${civilDate}&pageSize=90`
+        );
+        if (recordsUrl !== attendanceUrl) {
+          await chrome.tabs.update(tab.id, { url: recordsUrl });
+          tab = await waitForTab(tab.id, "/edu/acm/swipe/list");
+          stage = "read_swipes";
+          for (const record of await collectSwipePages(tab.id, civilDate, budget, window)) records.set(record.timestamp + "|" + record.direction, record);
+          queried.add(civilDate);
+        } else {
+          throw readerError("SWIPE_ROUTE_MISSING", "无法确定今日明细地址");
+        }
       }
     }
 
@@ -282,7 +359,7 @@ async function scrapeAttendance({ sourceTabId = null } = {}) {
     const todaySwipes = [...records.values()].filter(record => timestampMs(record.timestamp) <= Date.parse(completedAt)).sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     await saveState({
       schemaVersion: 5,
-      lastCompleteToday: { date: queryDate, swipes: todaySwipes, updatedAt: completedAt },
+      lastCompleteToday: { date: queryDate, swipes: todaySwipes, updatedAt: completedAt, history },
       status: "ok",
       message: "考勤已更新",
       requiredSeconds: REQUIRED_SECONDS,

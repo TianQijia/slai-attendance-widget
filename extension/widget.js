@@ -31,5 +31,15 @@ chrome.runtime.onMessage.addListener((message) => {
   if (message?.type === "attendance-state" && message.state) render(message.state);
 });
 
-send("get-state").then((response) => { if (response?.state) render(response.state); });
+async function showSavedState() {
+  const response = await send("get-state");
+  if (response?.state) render(response.state);
+}
+
+// An occluded or suspended window can miss the background notification.
+// Read only local state on return. This never starts another school query.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) showSavedState();
+});
+showSavedState();
 setInterval(updateNextRefresh, 1000);

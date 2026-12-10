@@ -37,7 +37,9 @@ function run() {
   assert.equal(attendanceSeconds(complete, now).seconds, 6600);
   if (oldTz === undefined) delete process.env.TZ; else process.env.TZ = oldTz;
   assert.equal(sanitizeState({ ...complete, lastCompleteToday: { ...complete.lastCompleteToday, swipes: [{ timestamp: "PRIVATE_FIXTURE", direction: "进门" }] } }).lastCompleteToday, null);
-  const unsafe = sanitizeState({ ...complete, lastCompleteToday: { ...complete.lastCompleteToday, swipes: entry.map(swipe => ({ ...swipe, account: "PRIVATE_FIXTURE" })), token: "PRIVATE_FIXTURE" } });
+  const unsafe = sanitizeState({ ...complete, lastCompleteToday: { ...complete.lastCompleteToday, swipes: entry.map(swipe => ({ ...swipe, account: "PRIVATE_FIXTURE" })), token: "PRIVATE_FIXTURE",
+    history: { pages: 1, rows: 3, start: "PRIVATE_FIXTURE", end: "2030-04-09", pageSize: "PRIVATE_FIXTURE", account: "PRIVATE_FIXTURE" } } });
+  assert.deepEqual(unsafe.lastCompleteToday.history, { pages: 1, rows: 3 });
   assert(!JSON.stringify(unsafe).includes("PRIVATE_FIXTURE"));
   assert.equal(sanitizeState({ ...complete, lastCompleteToday: { ...complete.lastCompleteToday, date: "2030-02-30" } }).lastCompleteToday, null);
   const copy = JSON.stringify(entry); effectiveSwipes(entry, date); assert.equal(JSON.stringify(entry), copy);

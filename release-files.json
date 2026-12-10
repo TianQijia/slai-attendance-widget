@@ -23,6 +23,7 @@
     "extension/widget.css",
     "scripts/audit.js",
     "scripts/build.js",
+    "scripts/update-local.js",
     "tests/run-tests.js",
     "tests/install-test.js",
     "tests/swipe-fixture.js",
@@ -88,7 +89,8 @@
     "ios/userscripts/ios.css",
     "scripts/build-ios.js",
     "tests/ios-browser-test.js",
-    "docs/ios.md"
+    "docs/ios.md",
+    "tests/recent-records-test.js"
   ],
   "archive": [
     "manifest.json",

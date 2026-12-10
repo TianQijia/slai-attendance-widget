@@ -59,7 +59,15 @@
       return swipe && ["进门", "出门"].includes(swipe.direction) && Number.isFinite(at) && at >= window.start && at < window.end && at <= Date.parse(snapshot.updatedAt);
     });
     if (swipes.length !== snapshot.swipes.length) return null;
-    return { date: snapshot.date, swipes: swipes.map(({ direction, timestamp }) => ({ direction, timestamp })), updatedAt: snapshot.updatedAt };
+    const result = { date: snapshot.date, swipes: swipes.map(({ direction, timestamp }) => ({ direction, timestamp })), updatedAt: snapshot.updatedAt };
+    const info = snapshot.history;
+    if (Number.isInteger(info?.pages) && info.pages >= 1 && info.pages <= 50 &&
+        Number.isInteger(info.rows) && info.rows >= 0 && info.rows <= 1000000) {
+      result.history = { pages: info.pages, rows: info.rows };
+      if (date(info.start) && date(info.end)) Object.assign(result.history, { start: info.start, end: info.end });
+      if (Number.isInteger(info.pageSize) && info.pageSize > 0 && info.pageSize <= 10000) result.history.pageSize = info.pageSize;
+    }
+    return result;
   }
   globalThis.__slaiState = { sanitizeState, sanitizeSnapshot };
 })();

@@ -139,7 +139,15 @@ function renderToday(state) {
   if (state.status === "ok" && !attendance.frozen) statusDot.classList.add("ok");
   if (state.status === "error") statusDot.classList.add("error");
   const source = $("dataSource");
-  if (source) source.textContent = attendance.available ? (attendance.frozen ? "上次完整结果 · " : "今日按进出明细估算 · ") + "同步于 " + formatInstant(attendance.updatedAt) : "暂无可靠数据";
+  if (source) {
+    source.textContent = attendance.available ? (attendance.frozen ? "上次完整结果 · " : "今日按进出明细估算 · ") + "同步于 " + formatInstant(attendance.updatedAt) : "暂无可靠数据";
+    const history = state.lastCompleteToday?.history;
+    if (attendance.available && history) {
+      const range = history.start ? `（${history.start} 至 ${history.end}）` : "";
+      const size = history.pageSize ? `，每页 ${history.pageSize} 条` : "";
+      source.textContent += `。学生进出历史记录${range}已读完 ${history.pages} 页，共 ${history.rows} 条${size}。条数按筛选校园闸机前计算。`;
+    }
+  }
   if (!attendance.available) {
     $("statusText").textContent = ["partial", "auth", "error"].includes(state.status) ? state.message : "暂无可靠数据";
   } else if (attendance.frozen) {

@@ -31,22 +31,22 @@ execFileSync(process.execPath, [path.join(root, 'scripts/prepare-android.js')]);
     const operations = [], schoolRequests = [], writes = [], violations = [];
     await school.route('**/*', async route => {
       const url = new URL(route.request().url());
-      schoolRequests.push({ path: url.pathname, date: url.searchParams.get('swipeDate'), page: Number(url.searchParams.get('pageNo') || 1), size: Number(url.searchParams.get('pageSize') || 10) });
+      schoolRequests.push({ path: url.pathname, date: url.searchParams.get('swipeDate'), hasUserNo: url.searchParams.has('userNo'), page: Number(url.searchParams.get('pageNo') || 1), size: Number(url.searchParams.get('pageSize') || 10) });
       if (url.hostname === 'sts.slai.edu.cn') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>虚构学校登录</h1>' });
       if (mode === 'auth') return route.fulfill({ status: 302, headers: { location: 'https://sts.slai.edu.cn/signin' }, body: '' });
       if (url.pathname.endsWith('/attendList')) return route.fulfill({ contentType: 'text/html; charset=utf-8', body: `<h1>月度考勤统计汇总</h1><input value="2030-04"><p>学号: 000000000</p><table><tr><td>${mode === 'midnight' ? attendanceFixtureDay : '2030-04-08'}</td><td>${mode === 'midnight' ? attendanceFixtureWeekday.replace('星期', '周') : '周一'}</td><td>工作日</td><td>02:00:00</td></tr></table>` });
       if (url.pathname.endsWith('/list')) {
         const date = url.searchParams.get('swipeDate');
-        const fixtureMode = mode === 'midnight' ? date === attendanceFixtureDay ? 'normal' : 'empty' : mode.startsWith('empty') ? 'empty' : mode === 'resize-error' ? 'wide' : mode;
+        const fixtureMode = mode === 'recent-wide' ? 'wide' : mode === 'midnight' ? date === attendanceFixtureDay ? 'normal' : 'empty' : mode.startsWith('empty') ? 'empty' : mode === 'resize-error' ? 'wide' : mode;
         const blank = ['empty-blank', 'midnight'].includes(mode);
-        const html = swipeHtml(date || undefined, { mode: fixtureMode, pageSizeControl: fixtureMode === 'wide' || mode === 'midnight', emptyCount: !['empty-no-count', 'empty-blank', 'midnight'].includes(mode), emptyLabel: blank ? '' : '暂无数据', emptyPager: !blank });
+        const html = swipeHtml(date || undefined, { mode: fixtureMode, pageSizeControl: fixtureMode === 'wide' || mode === 'midnight', emptyCount: !['empty-no-count', 'empty-blank', 'midnight'].includes(mode), emptyLabel: blank ? '' : '暂无数据', emptyPager: !blank, filterDates: mode !== 'recent-wide' });
         if (route.request().resourceType() === 'document') {
           assert.equal(url.searchParams.get('pageSize'), '90');
           return route.fulfill({ contentType: 'text/html; charset=utf-8', body: mode === 'script-url' ? html.replaceAll('href="javascript:;"', 'href="javascript:window.PRIVATE_FIXTURE=true"') : html });
         }
         return route.fulfill({ json: swipeData(Number(url.searchParams.get('pageNo') || 1), fixtureMode, Number(url.searchParams.get('pageSize') || 10)) });
       }
-      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<a href="/a/edu/acm/swipe/attendList">学生考勤统计查询</a>' });
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<a href="/a/edu/acm/swipe/attendList">学生考勤统计查询</a>' + (mode === 'recent-wide' ? '<a href="/a/edu/acm/swipe/list">学生进出历史记录</a>' : '') });
     });
     const ui = await context.newPage({ viewport: { width: 390, height: 844 } });
     await ui.setViewportSize({ width: 390, height: 844 });
@@ -162,6 +162,15 @@ execFileSync(process.execPath, [path.join(root, 'scripts/prepare-android.js')]);
     assert.equal(wide.status, 'ok'); assert.equal(wide.todaySwipes.length, 6);
     assert.equal(await ui.locator('#todayDuration').innerText(), '03:00:00');
     assert.deepEqual(schoolRequests.slice(wideStart).filter(item => item.path.endsWith('/list')).map(({page, size}) => [page, size]), [[1, 90], [1, 90], [2, 90]]);
+    assert.equal(await school.locator('.layui-laypage-limits select').inputValue(), '90');
+    mode = 'recent-wide';
+    const recentStart = schoolRequests.length;
+    const recent = await refreshFixture();
+    assert.equal(recent.status, 'ok'); assert.equal(recent.diagnostic, null); assert.equal(recent.todaySwipes.length, 6);
+    assert.equal(await ui.locator('#todayDuration').innerText(), '03:00:00');
+    const recentRequests = schoolRequests.slice(recentStart).filter(item => item.path.endsWith('/list'));
+    assert.deepEqual(recentRequests.map(({ page, size }) => [page, size]), [[1, 90], [1, 90], [2, 90]], 'Recent history resizes to 90 and reads the remaining three rows');
+    assert(recentRequests.every(item => item.date === null && !item.hasUserNo), 'The current-account history entry needs no civil-date or student-number query');
     assert.equal(await school.locator('.layui-laypage-limits select').inputValue(), '90');
     mode = 'auth';
     const expired = await refreshFixture();

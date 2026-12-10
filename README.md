@@ -4,34 +4,21 @@
 
 <img src="docs/demo.png" alt="桌面浅色界面，记录均为虚构" width="320"> <img src="docs/demo-dark.png" alt="桌面深色界面，记录均为虚构" width="320">
 
-## 当前版本：1.5.1 · Chrome / Android / iOS
+## 下载
 
-三个平台的安装文件统一放在 [v1.5.1 发布页](https://github.com/TianQijia/slai-attendance-widget/releases/tag/v1.5.1)，按设备选择一个即可。
-
-| 平台 | 下载 | 刷新方式 |
+| 平台 | 安装包 | 刷新方式 |
 | --- | --- | --- |
-| 电脑 Chrome | [扩展 ZIP](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.5.1/slai-attendance-widget-v1.5.1.zip) | 每 30 分钟同步，也可手动刷新 |
-| Android | [安装 APK](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.5.1/slai-attendance-android-v1.5.1.apk) | 仅手动刷新 |
-| iPhone / iPad Safari | [安装 ZIP](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.5.1/slai-attendance-safari-v1.5.1.zip) | 通过 Userscripts 使用，仅手动刷新 |
+| 电脑 Chrome | [扩展 ZIP v1.6.2](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.6.2/slai-attendance-widget-v1.6.2.zip) | 每 30 分钟同步，也可手动刷新 |
+| Android | [安装 APK v1.5.1](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.5.1/slai-attendance-android-v1.5.1.apk) | 仅手动刷新 |
+| iPhone / iPad Safari | [安装 ZIP v1.5.1](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.5.1/slai-attendance-safari-v1.5.1.zip) | 通过 Userscripts 使用，仅手动刷新 |
 
-发布页同时提供单独的 Safari 脚本和覆盖全部安装文件的 `SHA256SUMS.txt`。
+[Chrome v1.6.2 发布页与校验文件](https://github.com/TianQijia/slai-attendance-widget/releases/tag/v1.6.2) · [手机安装包与校验文件](https://github.com/TianQijia/slai-attendance-widget/releases/tag/v1.5.1) · [更新记录](CHANGELOG.md)
 
-- 新增 Safari 内考勤面板，通过免费的 Userscripts 导入。使用 Safari 学校登录，仅手动刷新，复用 Android / Chrome 的计算、分页和界面。
-- 安装指引明确要求先为学生系统和登录站点分别请求桌面网站，再登录；补充关闭脚本后刷新或关闭旧标签页的停用步骤。
-- Safari 版提供本机缓存、登录失效提示、读取中断和受限页面诊断；详细安装与验证范围见 [iOS 安装说明](docs/ios.md)。
+## Chrome v1.6.2 · 2026-12-10
 
-Android 和 Chrome 统一构建为 v1.5.1，沿用 v1.4.2 的功能与修复：
+修复学校历史页已经覆盖当天却报 `SWIPE_FILTERED` 的问题。小组件优先进入“出勤记录 → 学生进出历史记录”，尽量切到每页 90 条，读完页面范围内的全部记录，核对总数后在本机筛选。展开小窗底部的“查看时段与统计说明”，可以看到最近一次完整读取的日期范围、页数和条数。
 
-- 修复学校实际使用的无文字、无分页栏空表误报超时，凌晨正常合并前一天记录；诊断补充查询日期、页面日期和表格状态。
-- 安卓学校页面默认缩放到完整桌面宽度，支持双指缩放及“缩小／放大”按钮。
-- 明细优先使用 90 条／页，超过一页继续串行读取，跨天合并两个自然日的记录。
-- 修复 issue #4：Layui 的 `javascript:;` 空链接不再触发 Chrome CSP 报错，保留正常翻页事件。真正依赖脚本链接的控件会明确提示 `SWIPE_SCRIPT_URL`，并保留可靠快照。
-- 新增独立 Android APK，直接在手机登录和采集学校数据，无需电脑或局域网 companion。
-- 安卓界面复用桌面端的校徽、圆环、日历／列表、详情、进出时间轴和系统明暗主题。
-- 安卓只在点击刷新时采集，Cookie 过期后重新登录；桌面 Chrome 保持每 30 分钟同步。
-- companion 已从当前代码和构建中移除，旧版本说明与公开 Release 保留。
-
-从源码构建可生成 `slai-attendance-widget-v1.5.1.zip`、`slai-attendance-android-v1.5.1.apk` 和 `ios-v1.5.1/` 内的 Safari 脚本与安装 ZIP。历史版本仍可在 [GitHub Releases](https://github.com/TianQijia/slai-attendance-widget/releases) 下载。
+北京时间 05:00 起只需覆盖当天，凌晨 05:00 前需要同时覆盖昨天和今天。日期不够、筛选含义不明或翻页期间范围变化时，保留上次完整结果并说明原因。此版本仅发布电脑扩展，手机版仍提供 v1.5.1。
 
 ## iPhone / iPad Safari 面板
 
@@ -43,7 +30,7 @@ Android 和 Chrome 统一构建为 v1.5.1，沿用 v1.4.2 的功能与修复：
 
 ## 安装电脑扩展
 
-下载 [Chrome v1.5.1 扩展 ZIP](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.5.1/slai-attendance-widget-v1.5.1.zip)。
+首次安装请下载 [Chrome v1.6.2 扩展 ZIP](https://github.com/TianQijia/slai-attendance-widget/releases/download/v1.6.2/slai-attendance-widget-v1.6.2.zip)。
 
 1. 解压扩展 ZIP 到长期保留的文件夹。
 2. 在 Chrome 打开 `chrome://extensions`，启用“开发者模式”。
@@ -52,7 +39,20 @@ Android 和 Chrome 统一构建为 v1.5.1，沿用 v1.4.2 的功能与修复：
 
 关闭小窗后，点击工具栏扩展图标可重新打开。小窗跟随系统明暗主题，月记录可切换日历／列表，点击日期查看详情。
 
-更新时关闭旧小窗，把新版 ZIP 解压覆盖原文件夹，然后在扩展管理页点击“重新加载”。保留原路径和扩展实例可保留浏览器缓存；卸载会清除扩展存储。若使用源码，加载本项目的 `extension` 文件夹。
+### 更新已安装的扩展
+
+**保留 Chrome 最初加载的文件夹和扩展实例。** 即使目录名带旧版本号，也可以继续使用。不要卸载，卸载会删除扩展缓存。
+
+1. 把新版 ZIP 的内容覆盖到原文件夹，确保 `manifest.json` 仍在这一层。保持开发者模式开启。
+2. 从 1.6.0 或更早版本升级时，到扩展管理页点一次该扩展的圆形箭头“重新加载”。
+3. 从 1.6.1 起，扩展每 5 分钟检查本机安装目录的版本，空闲时自动重载更高版本。点击工具栏图标也会检查。浏览器休眠或正在读取时可能延后。
+4. 从 1.6.2 起，后台升级只重新连接已有的小窗，不会把它切到前台。小窗恢复可见时会重新读取本机缓存。
+
+这个检查只读本机文件，不会从 GitHub 自动下载。新版文件仍需由维护者部署或由使用者覆盖。无需重复选择“加载已解压的扩展程序”，也无需清除缓存。
+
+### 从源码更新本机
+
+完成下方开发环境准备后，首次执行 `npm run update:local -- "Chrome 当前加载的已解压目录"`。以后在更新源码和版本号后执行 `npm run update:local` 即可。命令会测试、审计、构建、验证最终 ZIP，再把运行文件写入原目录，最后替换版本清单。目标路径只保存在被 Git 忽略的 `local-data/chrome-extension-path.txt`。请把目标设为独立的安装目录，避免覆盖源码。
 
 ## 安装安卓 APK
 
@@ -73,7 +73,8 @@ Android 和 Chrome 统一构建为 v1.5.1，沿用 v1.4.2 的功能与修复：
 - 工作日目标为 6 小时；历史时长和工作日分类采用学校汇总。缺失日期标为待同步，未来日期不误标为零时长。
 - 今日只使用完整学校道闸明细；名称中包含“闸机”的校园记录会参与统计，包含“宿舍”的记录仍会忽略。连续进门取最晚一次，连续出门取最早一次，再累计有效闭合区间。
 - **跨越 05:00 的整段不计入任一天，恰好 05:00 出校也作废。** 未闭合区间仅临时估算，到切日停止。
-- 明细优先使用 90 条／页；学校页面仍提供其他页大小时保持完整翻页。凌晨串行读取前一天与当天自然日记录；翻页／切换页大小／跨自然日请求间隔 1.5 秒，两天合计最多 50 次明细页请求。
+- 明细优先从学校“学生进出历史记录”入口读取近期历史并完整翻页，在本机只保留当前 05:00 考勤日的记录；不根据一页全是宿舍或旧记录就提前停止。尽量使用 90 条／页；页大小切换后等待新表格，不把旧 10 行当成 90 行。
+- 未发现历史入口时，兼容旧的自然日查询，凌晨串行读取前一天与当天。跨午夜重新读取所需范围，跨 05:00 不结算为新日成功。翻页／页大小切换／重复查询间隔 1.5 秒，所有明细查询共用 50 次请求上限，历史太多时也会明确失败并保留可靠快照。
 - 分页失败、总数变化、登录失效或切日竞态都不会把部分明细写成完整成功。已读到的学校历史汇总仍可展示；今日冻结可靠快照或显示暂无可靠数据。
 - 绿点表示达到 6 小时（含节假日）；黄点仅标注未达标工作日。缺失、未来和未达标节假日不标点。
 
@@ -107,7 +108,7 @@ npm run build
 npm run test:install
 ```
 
-可设置 `CHROMIUM_EXECUTABLE_PATH` 指向本机 Chrome。最终 ZIP 安装测试使用临时浏览器配置，验证真实隔离脚本、空明细、三页 23 条及每页 90 条的 93 条记录、CSP console/CDP 日志、失败回退、诊断复制及恢复。
+可设置 `CHROMIUM_EXECUTABLE_PATH` 指向兼容的 Chrome 测试浏览器。最终 ZIP 安装测试在临时配置中验证隔离脚本、空明细、三页 23 条、每页 90 条的 93 条记录、日期覆盖、CSP 日志、诊断复制和失败恢复。测试还会在临时目录模拟下一版本，验证 Chrome 自动重载、扩展 ID 不变、登录暂停状态和完整快照保留。
 
 安卓需要 JDK 17+、Android SDK 平台 35、Build Tools 35.0.0，并配置 `ANDROID_HOME`。Gradle Wrapper 固定版本和 SHA-256。
 

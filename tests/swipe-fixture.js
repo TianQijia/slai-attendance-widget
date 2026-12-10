@@ -23,9 +23,9 @@ function swipeData(number = 1, mode = "normal", pageSize = 10) {
   };
 }
 
-function swipeHtml(day = fixtureDay, { mode = 'normal', pageSize = 10, pageSizeControl = false, emptyCount = true, emptyLabel = '暂无数据', emptyPager = true } = {}) {
+function swipeHtml(day = fixtureDay, { mode = 'normal', pageSize = 10, pageSizeControl = false, emptyCount = true, emptyLabel = '暂无数据', emptyPager = true, filterDates = true, start = day, end = day } = {}) {
   return `<!doctype html><meta charset="utf-8">
-    <form id="searchForm"><input name="pageNo" type="hidden"><input name="pageSize" type="hidden"><input name="startTime" value="${day}"><input name="endTime" value="${day}"></form>
+    <form id="searchForm"><input name="pageNo" type="hidden"><input name="pageSize" type="hidden"><input name="startTime" value="${filterDates ? start : ''}"><input name="endTime" value="${filterDates ? end : ''}"></form>
     <table id="swipeRecordTable" class="layui-hide"></table>
     <div class="layui-table-view">
       <div class="layui-table-body layui-table-main"></div>

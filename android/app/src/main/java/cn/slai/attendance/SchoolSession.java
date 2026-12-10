@@ -19,7 +19,7 @@ import java.util.regex.Pattern;
 
 final class SchoolSession {
     static final String PORTAL = "https://stu.slai.edu.cn/";
-    static final Set<String> METHODS = new java.util.HashSet<>(java.util.Arrays.asList("findAttendanceUrl", "extractAttendance", "extractSwipePage", "setSwipePageSize", "advanceSwipePage"));
+    static final Set<String> METHODS = new java.util.HashSet<>(java.util.Arrays.asList("findAttendanceUrl", "findRecentSwipeUrl", "extractAttendance", "extractSwipePage", "setSwipePageSize", "advanceSwipePage"));
     final WebView web;
     final Handler handler = new Handler(Looper.getMainLooper());
     final String reader;

@@ -3,6 +3,7 @@ const { sanitizeState } = globalThis.__slaiState;
 const { diagnoseError } = globalThis.__slaiErrors;
 const PORTAL_URL = "https://stu.slai.edu.cn/";
 const REFRESH_ALARM = "slai-attendance-refresh";
+const LOCAL_UPDATE_ALARM = "slai-local-update";
 const REFRESH_MINUTES = 30;
 const REQUIRED_SECONDS = 6 * 60 * 60;
 const STATE_KEY = "attendanceState";
@@ -68,6 +69,33 @@ async function saveState(state) {
   return next;
 }
 
+// The local installer replaces manifest.json last. Read the file, not the
+// running extension's cached manifest. Never fetch or execute remote code.
+async function checkLocalUpdate() {
+  const installed = chrome.runtime.getManifest();
+  if (installed.update_url || refreshPromise) return false;
+  let version;
+  try {
+    const response = await fetch(chrome.runtime.getURL("manifest.json"), { cache: "no-store" });
+    if (!response.ok) return false;
+    version = (await response.json()).version;
+  } catch {
+    // A file can be temporarily unavailable during replacement. Retry on the next tick.
+    return false;
+  }
+  if (typeof version !== "string" || !/^\d+(?:\.\d+){0,3}$/.test(version)) return false;
+  const oldParts = installed.version.split(".").map(Number);
+  const newParts = version.split(".").map(Number);
+  for (let i = 0; i < 4; i++) {
+    const diff = (newParts[i] || 0) - (oldParts[i] || 0);
+    if (!diff) continue;
+    if (diff < 0 || refreshPromise) return false;
+    chrome.runtime.reload();
+    return true;
+  }
+  return false;
+}
+
 async function openWidget() {
   const stored = await chrome.storage.local.get("widgetWindowId");
   const widgetUrl = chrome.runtime.getURL("widget.html");
@@ -108,22 +136,50 @@ async function openLogin() {
   await chrome.tabs.create({ url: PORTAL_URL, active: true });
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await migrateStorage();
-  await chrome.alarms.create(REFRESH_ALARM, { periodInMinutes: REFRESH_MINUTES });
-  await openWidget();
-  await refreshAttendance();
-});
+async function reconnectOpenWidget() {
+  // Reloading invalidates old extension pages. Reconnect only our own open
+  // widget, without raising a window, reopening a closed one or replacing a tab.
+  const { widgetWindowId } = await chrome.storage.local.get("widgetWindowId");
+  if (!widgetWindowId) return;
+  const win = await chrome.windows.get(widgetWindowId, { populate: true }).catch(() => null);
+  if (win?.type !== "popup" || win.tabs?.length !== 1) return;
+  const [tab] = win.tabs;
+  if (tab.pendingUrl) return;
+  const url = chrome.runtime.getURL("widget.html");
+  if (tab.url === url) {
+    await chrome.tabs.reload(tab.id).catch(() => {});
+  } else if (["chrome://newtab/", "chrome://new-tab-page/", "about:blank"].includes(tab.url)) {
+    // Chrome can replace an unloaded extension's only popup tab with New Tab.
+    await chrome.tabs.update(tab.id, { url }).catch(() => {});
+  }
+}
 
-chrome.runtime.onStartup.addListener(async () => {
+async function initialize({ updating = false } = {}) {
   await migrateStorage();
-  await chrome.alarms.create(REFRESH_ALARM, { periodInMinutes: REFRESH_MINUTES });
-  await openWidget();
-  await refreshAttendance();
-});
+  if (!chrome.runtime.getManifest().update_url) {
+    await chrome.alarms.create(LOCAL_UPDATE_ALARM, { periodInMinutes: 5 });
+  } else {
+    await chrome.alarms.clear(LOCAL_UPDATE_ALARM);
+  }
+  if (!updating) await openWidget();
+  if ((await getState()).status === "auth") {
+    await chrome.alarms.clear(REFRESH_ALARM);
+  } else {
+    await chrome.alarms.create(REFRESH_ALARM, { periodInMinutes: REFRESH_MINUTES });
+    await refreshAttendance();
+  }
+  if (updating) await reconnectOpenWidget();
+}
 
-chrome.action.onClicked.addListener(() => openWidget());
+chrome.runtime.onInstalled.addListener(({ reason }) => initialize({ updating: reason === "update" }));
+chrome.runtime.onStartup.addListener(() => initialize());
+
+chrome.action.onClicked.addListener(async () => {
+  await openWidget();
+  await checkLocalUpdate();
+});
 chrome.alarms.onAlarm.addListener(async (alarm) => {
+  if (alarm.name === LOCAL_UPDATE_ALARM) return checkLocalUpdate();
   if (alarm.name === REFRESH_ALARM && (await getState()).status !== "auth") refreshAttendance();
 });
 

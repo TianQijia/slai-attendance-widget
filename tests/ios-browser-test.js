@@ -95,7 +95,7 @@ async function verify(engine, name) {
       if (url.hostname === 'sts.slai.edu.cn') return fulfill({ contentType: 'text/html; charset=utf-8', body: '<!doctype html><h1>虚构学校登录</h1><a href="https://stu.slai.edu.cn/fixture-login">完成虚构登录</a>' });
       if (url.pathname === '/fixture-login') return fulfill({ contentType: 'text/html', headers: { 'set-cookie': 'slai_fixture=synthetic; Path=/; HttpOnly; Secure; SameSite=Lax' }, body: '<script>location.replace("https://stu.slai.edu.cn/")</script>' });
       if (frameRequest) {
-        requests.push({ path: url.pathname, page: Number(url.searchParams.get('pageNo') || 1), at: Date.now() });
+        requests.push({ path: url.pathname, page: Number(url.searchParams.get('pageNo') || 1), size: Number(url.searchParams.get('pageSize') || 10), date: url.searchParams.get('swipeDate'), hasUserNo: url.searchParams.has('userNo'), at: Date.now() });
         if (mode === 'auth' || (mode === 'auth-swipes' && url.pathname.endsWith('/list'))) return fulfill({ contentType: 'text/html', body: '<script>location.replace("https://sts.slai.edu.cn/signin")</script>' });
         if (mode === 'cross-origin') return fulfill({ contentType: 'text/html', body: '<script>location.replace("https://unavailable.invalid/")</script>' });
         if (mode === 'load-error') return fulfill({ contentType: 'text/html', body: '<script>frameElement.dispatchEvent(new Event("error"))</script>' });
@@ -103,10 +103,10 @@ async function verify(engine, name) {
       }
       if (url.pathname.endsWith('/attendList')) return fulfill({ contentType: 'text/html; charset=utf-8', body: '<h1>月度考勤统计汇总</h1><input value="2030-04"><p>学号: 000000000</p><table><tr><td>2030-04-08</td><td>周一</td><td>工作日</td><td>02:00:00</td></tr></table>' });
       if (url.pathname.endsWith('/list')) {
-        const fixtureMode = ['wide', 'empty', 'changed'].includes(mode) ? mode : 'normal';
+        const fixtureMode = mode === 'recent-wide' ? 'wide' : ['wide', 'empty', 'changed'].includes(mode) ? mode : 'normal';
         if (req.resourceType() === 'document') {
           assert.equal(url.searchParams.get('pageSize'), '90');
-          let body = swipeHtml('2030-04-08', { mode: fixtureMode, pageSizeControl: mode === 'wide', emptyCount: false, emptyLabel: '', emptyPager: false });
+          let body = swipeHtml('2030-04-08', { mode: fixtureMode, pageSizeControl: fixtureMode === 'wide', emptyCount: false, emptyLabel: '', emptyPager: false, filterDates: mode !== 'recent-wide' });
           if (mode === 'script-url') body = body.replaceAll('href="javascript:;"', 'href="javascript:window.PRIVATE_FIXTURE=true"');
           return fulfill({ contentType: 'text/html; charset=utf-8', body });
         }
@@ -114,7 +114,7 @@ async function verify(engine, name) {
         return fulfill({ json: swipeData(Number(url.searchParams.get('pageNo') || 1), fixtureMode, Number(url.searchParams.get('pageSize') || 10)) });
       }
       const headers = mode === 'blocked' ? { 'content-security-policy': "default-src 'self'; script-src 'unsafe-inline'; style-src 'none'; img-src data:; frame-src 'none'" } : { 'content-security-policy': "script-src 'unsafe-inline'; style-src 'none'; img-src data:; frame-src 'self' https://sts.slai.edu.cn https://unavailable.invalid" };
-      return fulfill({ contentType: 'text/html; charset=utf-8', headers, body: portalBody });
+      return fulfill({ contentType: 'text/html; charset=utf-8', headers, body: portalBody + (mode === 'recent-wide' ? '<a href="/a/edu/acm/swipe/list">学生进出历史记录</a>' : '') });
     });
     const page = await context.newPage();
     page.on('pageerror', error => pageErrors.push({ name: error.name, message: error.message }));
@@ -173,6 +173,14 @@ async function verify(engine, name) {
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.screenshot({ path: path.join(root, 'test-results', `ios-${name}-dark.png`) });
     await page.emulateMedia({ colorScheme: 'light' });
+    mode = 'recent-wide';
+    const recent = await refresh('ok');
+    assert.equal(recent.diagnostic, null); assert.equal(recent.todaySwipes.length, 6);
+    assert.equal(await page.locator('#todayDuration').textContent(), '03:00:00');
+    const recentRequests = requests.filter(item => item.path.endsWith('/list'));
+    assert.deepEqual(recentRequests.map(({ page, size }) => [page, size]), [[1, 90], [1, 90], [2, 90]], 'Recent history resizes to 90 and reads beyond its first page');
+    assert(recentRequests.every(item => item.date === null && !item.hasUserNo), 'Recent history preserves the current-account session without date or student-number parameters');
+    assert.equal(await page.locator('iframe').count(), 0, 'Recent-history collection removes its hidden frame');
     if (!fromZip) {
       mode = 'wide'; const wide = await refresh('ok');
       assert.equal(wide.todaySwipes.length, 6); assert.deepEqual(pages(), [1, 1, 2]);

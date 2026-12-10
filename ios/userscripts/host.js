@@ -156,7 +156,7 @@ function makeSafariHost({ storage, ownerDocument, makeReader, version, onSchoolM
       checkFrame();
       if (options.files) return [];
       const method = options.args?.[0];
-      if (!['findAttendanceUrl', 'extractAttendance', 'extractSwipePage', 'setSwipePageSize', 'advanceSwipePage'].includes(method)) throw codedError('SCRIPT_PERMISSION');
+      if (!['findAttendanceUrl', 'findRecentSwipeUrl', 'extractAttendance', 'extractSwipePage', 'setSwipePageSize', 'advanceSwipePage'].includes(method)) throw codedError('SCRIPT_PERMISSION');
       try { return [{ result: makeReader(frame.contentWindow)[method]() }]; }
       catch (cause) {
         if (cause?.name === 'SecurityError') throw codedError('IOS_FRAME_ACCESS_DENIED', {}, cause);

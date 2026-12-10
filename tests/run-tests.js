@@ -128,6 +128,26 @@ async function testBackground() {
   const beforeAlarm = createdTabs;
   await callbacks.alarm({ name: "slai-attendance-refresh" });
   assert.equal(createdTabs, beforeAlarm, "Auth expiry pauses automatic requests");
+  // Upgrading while the user is working must not open or focus any window.
+  const reloaded = [];
+  let widgetUrl = context.chrome.runtime.getURL("widget.html");
+  context.chrome.runtime.getManifest = () => ({ version: '1.6.2' });
+  context.chrome.windows.get = async () => ({ type: 'popup', tabs: [{ id: 9, url: widgetUrl }] });
+  context.chrome.windows.update = context.chrome.windows.create = () => assert.fail("Background update stole focus");
+  context.chrome.tabs.reload = async id => { reloaded.push(id); };
+  await callbacks.installed({ reason: 'update' });
+  assert.deepEqual(reloaded, [9]);
+  const restoredTabs = [];
+  context.chrome.tabs.update = async (id, options) => { restoredTabs.push([id, options.url]); };
+  widgetUrl = 'chrome://newtab/';
+  await callbacks.installed({ reason: 'update' });
+  assert.deepEqual(restoredTabs, [[9, context.chrome.runtime.getURL('widget.html')]]);
+  widgetUrl = 'https://example.invalid/';
+  await callbacks.installed({ reason: 'update' });
+  assert.deepEqual(reloaded, [9], "Never reload an unrelated tab");
+  assert.equal(restoredTabs.length, 1, "Never replace an unrelated tab");
+  assert.equal(createdTabs, beforeAlarm, "Local updates must not restart school queries while logged out");
+  assert(alarms.some(alarm => alarm.name === 'slai-local-update' && alarm.periodInMinutes === 5));
   fail = true;
   await vm.runInContext("refreshAttendance()", context);
   assert.equal(storage.attendanceState.status, "error");
@@ -139,6 +159,7 @@ async function testBackground() {
   context.chrome.tabs.get = async () => ({ id: 8, status: "complete", url: tabUrl });
   context.chrome.tabs.update = async (_id, update) => { tabUrl = update.url; };
   context.runReader = async (_id, method) => method === "findAttendanceUrl" ? "https://stu.slai.edu.cn/a/edu/acm/swipe/attendList" :
+    method === "findRecentSwipeUrl" ? null :
     { ready: true, month: fixtureState.month, days: fixtureState.days, studentNumber: "000000000" };
   const lastSuccess = fixtureState.updatedAt;
   storage.attendanceState = structuredClone(fixtureState);
@@ -165,12 +186,14 @@ async function testBackground() {
   assert.match(storage.attendanceState.message, /未找到.*考勤统计查询/);
 
   context.runReader = async (_id, method) => method === "findAttendanceUrl" ? "https://stu.slai.edu.cn/a/edu/acm/swipe/attendList" :
+    method === "findRecentSwipeUrl" ? null :
     { ready: true, month: fixtureState.month, days: fixtureState.days, studentNumber: "" };
   await vm.runInContext("scrapeAttendance({ sourceTabId: 8 })", context);
   assert.equal(storage.attendanceState.status, "partial");
   assert.equal(storage.attendanceState.errorCode, "STUDENT_NUMBER_MISSING", "Missing query identity cannot be reported as full success");
 
   context.runReader = async (_id, method) => method === "findAttendanceUrl" ? "https://stu.slai.edu.cn/a/edu/acm/swipe/attendList" :
+    method === "findRecentSwipeUrl" ? null :
     { ready: true, month: "2030-04", days: [], studentNumber: "000000000" };
   context.collectSwipePages = async () => [];
   await vm.runInContext("scrapeAttendance({ sourceTabId: 8 })", context);
@@ -223,6 +246,44 @@ async function main() {
     await page.goto("https://stu.slai.edu.cn/");
     await page.addScriptTag({ path: path.join(extension, "page-reader.js") });
     assert.equal(await page.evaluate(() => __slaiAttendance.findAttendanceUrl()), "https://stu.slai.edu.cn/a;JSESSIONID=test-session/edu/acm/swipe/attendList");
+    // All entry/frame requests are fictional; never follow an untrusted fixture URL.
+    await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<body></body>' }));
+    const recentEntry = async html => {
+      await page.setContent(html);
+      return page.evaluate(() => __slaiAttendance.findRecentSwipeUrl());
+    };
+    const recentBase = 'https://stu.slai.edu.cn/a/edu/acm/swipe/list';
+    assert.equal(await recentEntry('<a href="/a/edu/acm/swipe/list">学生进出历史记录</a>'), recentBase);
+    assert.equal(await recentEntry('<iframe src="/a/sys/user/main?fixture=synthetic"></iframe><a href="javascript:;" onclick="addTabs({url: \'/edu/acm/swipe/list\'})">学生进出历史记录</a>'), recentBase);
+    assert.equal(await recentEntry('<iframe src="/a;JSESSIONID=test-session/sys/user/main"></iframe><a onclick="addTabs({url: \'/edu/acm/swipe/list\'})">学生进出历史记录</a>'), 'https://stu.slai.edu.cn/a;JSESSIONID=test-session/edu/acm/swipe/list');
+    assert.equal(await recentEntry('<a href="/a;JSESSIONID=test-session/edu/acm/swipe/list?userNo=000000000&amp;swipeDate=2030-04-09&amp;startTime=2030-04-09&amp;endTime=2030-04-09&amp;pageNo=4&amp;page=4&amp;pageSize=10#old">学生进出历史记录</a>'), 'https://stu.slai.edu.cn/a;JSESSIONID=test-session/edu/acm/swipe/list?userNo=000000000');
+    assert.equal(await recentEntry('<iframe src="/a/edu/acm/swipe/list?swipeDate=2030-04-09&amp;pageNo=4"></iframe>'), recentBase);
+    assert.equal(await recentEntry('<iframe src="/a;JSESSIONID=test-session/edu/acm/swipe/list?userNo=000000000&amp;startTime=2030-04-09&amp;endTime=2030-04-09&amp;pageSize=10"></iframe>'), 'https://stu.slai.edu.cn/a;JSESSIONID=test-session/edu/acm/swipe/list?userNo=000000000');
+    assert.equal(await recentEntry('<iframe src="/a/edu/acm/swipe/list?swipeDate=2030-04-09"></iframe><a href="/a/edu/acm/swipe/list">学生进出历史记录</a>'), recentBase, 'Prefer the current menu entry to a previously filtered frame');
+    for (const href of ['https://example.invalid/a/edu/acm/swipe/list', 'https://fixture:secret@stu.slai.edu.cn/a/edu/acm/swipe/list', 'http://stu.slai.edu.cn/a/edu/acm/swipe/list', '/a/edu/acm/swipe/unknown', '/a/edu/acm/swipe/list?direction=entry']) {
+      assert.equal(await recentEntry(`<a href="${href}">学生进出历史记录</a>`), null, 'Reject an unsafe or unverified entry');
+      assert.equal(await recentEntry(`<iframe src="${href}"></iframe>`), null, 'Reject an unsafe or unknown filtered frame');
+      assert.equal(await recentEntry(`<a onclick="addTabs({url: '${href}'})">学生进出历史记录</a>`), null, 'Do not rebase an unsafe onclick URL');
+    }
+    assert.equal(await recentEntry('<a href="/a/edu/acm/swipe/list">别的历史记录</a><a onclick="addTabs({url: \'/edu/acm/swipe/attendList\'})">学生考勤统计查询</a>'), null);
+    await page.unroute('**/*');
+    const interval = '<input name="startTime" value="2030-04-02"><input name="endTime" value="2030-04-09">';
+    await page.setContent(interval + '<input type="hidden" name="swipeDate" value="PRIVATE_FIXTURE">');
+    const extraFilter = await page.evaluate(() => __slaiAttendance.extractSwipePage().observation);
+    assert.equal(extraFilter.hasSingleDateFilter, true);
+    assert(!JSON.stringify(extraFilter).includes('PRIVATE_FIXTURE'));
+    await page.setContent(interval + '<input name="startTime" value="2030-04-06">');
+    assert.equal((await page.evaluate(() => __slaiAttendance.extractSwipePage())).observation.filterStartDate, undefined);
+    for (const [filters, active] of [
+      ['<input name="startTime" value=""><input name="endTime" value="">', false],
+      ['<input name="startTime" value="not-an-iso-date">', true],
+      ['<input name="endTime" value="2030-04-09">', true],
+      ['<input name="swipeDate" value="2030-04-09">', true],
+      ['<input name="startTime" value=""><input name="startTime" value=" ">', true]
+    ]) {
+      await page.setContent(filters);
+      assert.equal((await page.evaluate(() => __slaiAttendance.extractSwipePage())).observation.hasActiveDateFilter, active, 'Any nonempty date filter must be detected before sanitized date parsing');
+    }
     await page.setContent('<input value="2030-04"><p>学号: 000000000</p><table><tr><td>2030-04-08</td><td>周一</td><td>工作日</td><td>02:00:00</td><td>否</td></tr></table>');
     const attendance = await page.evaluate(() => __slaiAttendance.extractAttendance());
     assert.equal(attendance.studentNumber, "000000000");
@@ -292,6 +353,12 @@ async function main() {
     const layui = await page.evaluate(() => __slaiAttendance.extractSwipePage());
     assert.equal(layui.pagination.hasNext, true, "Layui's icon-only next button must be recognized");
     assert.equal(layui.pagination.rowCount, 10, "Ignore the table's fixed-column copies");
+    assert.equal(layui.pagination.pageSize, null, 'A missing page-size selector is unknown');
+    await page.setContent(swipeHtml(day, { pageSizeControl: true }));
+    assert.equal((await page.evaluate(() => __slaiAttendance.extractSwipePage())).pagination.pageSize, 10);
+    await page.evaluate(() => { const select = document.querySelector('.layui-laypage-limits select'); select.innerHTML = '<option value="invalid">invalid</option>'; });
+    assert.equal((await page.evaluate(() => __slaiAttendance.extractSwipePage())).pagination.pageSize, null, 'Invalid page-size values cannot certify a resize');
+    await page.setContent(swipeHtml());
     const layuiVisits = await vm.runInContext("collectSwipePages(1, '2030-04-08')", paginationContext);
     assert.equal(layuiVisits.length, 6);
     assert.equal(attendanceSeconds({ schemaVersion: 5, status: "ok", updatedAt: "2030-04-08T04:00:00.000Z", days: [], todaySwipes: layuiVisits }, instant('12:00:00')).seconds, 10800);
@@ -346,6 +413,7 @@ async function main() {
     assert.deepEqual(swipeRequests, [{ number: 1, size: 90 }, { number: 2, size: 90 }]);
     assert.equal(wideBudget.pages, 3, 'The initial size-change request counts toward the shared request budget');
     assert.equal(await page.locator('.layui-laypage-limits select').inputValue(), '90');
+    assert.equal((await page.evaluate(() => __slaiAttendance.extractSwipePage())).pagination.pageSize, 90, 'Report the rendered selector size after the resize finishes');
     swipeRequests.length = 0;
     await page.setContent(swipeHtml(day, { mode: 'wide', pageSizeControl: true }));
     await assert.rejects(vm.runInContext("collectSwipePages(1, '2030-04-08', { pages: 49 })", paginationContext), error => error.code === 'SWIPE_LIMIT');

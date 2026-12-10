@@ -35,6 +35,50 @@
     return absoluteUrl(`${sessionPath || "/a"}${route.startsWith("/") ? route : `/${route}`}`);
   }
 
+  function findRecentSwipeUrl() {
+    const current = new URL(location.href);
+    const safe = url => url.protocol === 'https:' && url.hostname.toLowerCase() === 'stu.slai.edu.cn' &&
+      !url.port && url.origin === current.origin && !url.username && !url.password;
+    if (!safe(current)) return null;
+    const resolve = value => {
+      try { const url = new URL(value, current.href); return safe(url) ? url : null; }
+      catch { return null; }
+    };
+    const frames = Array.from(document.querySelectorAll('iframe[src]'));
+    const mainPrefix = frames.map(frame => resolve(frame.getAttribute('src')))
+      .find(url => url && /^\/a(?:;JSESSIONID=[^/;]+)?\/sys\/user\/main$/.test(url.pathname))
+      ?.pathname.match(/^(\/a(?:;JSESSIONID=[^/;]+)?)/)?.[1];
+    const sessionPrefix = mainPrefix || current.pathname.match(/^(\/a(?:;JSESSIONID=[^/;]+)?)(?:\/|$)/)?.[1] || '/a';
+    const filters = ['swipeDate', 'startTime', 'endTime', 'pageNo', 'page', 'pageSize'];
+    const recentUrl = value => {
+      let url = resolve(value);
+      if (!url) return null;
+      // Only the observed student-history route may be rebased onto the portal prefix.
+      if (url.pathname === '/edu/acm/swipe/list') url.pathname = sessionPrefix + url.pathname;
+      if (!/^\/a(?:;JSESSIONID=[^/;]+)?\/edu\/acm\/swipe\/list$/.test(url.pathname)) return null;
+      // Unknown parameters can narrow the history; retain only the known identity parameter.
+      if (Array.from(url.searchParams.keys()).some(name => name !== 'userNo' && !filters.includes(name))) return null;
+      for (const name of filters) url.searchParams.delete(name);
+      url.hash = '';
+      return url.href;
+    };
+    const links = Array.from(document.querySelectorAll('a')).filter(link => clean(link.textContent) === '学生进出历史记录');
+    for (const link of links) {
+      const href = link.getAttribute('href');
+      if (href && href !== '#' && !/^javascript:/i.test(href.trim())) {
+        const url = recentUrl(href);
+        if (url) return url;
+      }
+      const route = (link.getAttribute('onclick') || '').match(/\burl\s*:\s*['\"]([^'\"]+)['\"]/)?.[1];
+      if (route) { const url = recentUrl(route); if (url) return url; }
+    }
+    for (const frame of frames) {
+      const url = recentUrl(frame.getAttribute('src'));
+      if (url) return url;
+    }
+    return null;
+  }
+
   function extractAttendance() {
     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
     const durationPattern = /^(?:\d{1,3}:[0-5]\d:[0-5]\d|0)$/;
@@ -145,21 +189,30 @@
     // A bare/hidden/loading table or a positive total is not proof of no data.
     const empty = !hasDataCells && rowTimes.length === 0 && (total === 0 || (!Number.isFinite(total) && emptyMarker));
     const sizeControl = swipePageSizeControl();
-    const filterDate = name => {
-      const value = document.querySelector(`[name="${name}"]`)?.value;
-      return /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : undefined;
-    };
+    const sizeValue = Number(document.querySelector('.layui-laypage-limits select, .pagination select[name="pageSize"], .pager select[name="pageSize"]')?.value);
+    // A hidden second control or a URL parameter can narrow an otherwise
+    // plausible range. Report only ISO-shaped dates and flags to the collector.
+    const params = new URL(location.href).searchParams;
+    const values = name => [...new Set([
+      ...Array.from(document.querySelectorAll(`[name="${name}"]`), el => el.value),
+      ...params.getAll(name)
+    ].filter(value => typeof value === 'string' && value.length > 0))];
+    const starts = values('startTime'), ends = values('endTime'), singles = values('swipeDate');
+    const singleDate = values => values.length === 1 && /^\d{4}-\d{2}-\d{2}$/.test(values[0]) ? values[0] : undefined;
     return {
       ready: !loading && (rowTimes.length > 0 || total > 0 || empty),
       records,
       observation: {
         tableState: loading ? 'loading' : empty ? 'empty' : rowTimes.length ? 'rows' :
           main || document.querySelector('table') ? 'unrecognized' : 'missing',
-        filterStartDate: filterDate('startTime'), filterEndDate: filterDate('endTime')
+        filterStartDate: singleDate(starts), filterEndDate: singleDate(ends),
+        hasActiveDateFilter: starts.length + ends.length + singles.length > 0,
+        hasSingleDateFilter: singles.length > 0
       },
       pagination: {
         current, total: Number.isFinite(total) ? total : empty ? 0 : null,
         rowCount: rowTimes.length, signature: JSON.stringify(rowTimes),
+        pageSize: Number.isSafeInteger(sizeValue) && sizeValue > 0 ? sizeValue : null,
         hasNext: !empty && Boolean(next),
         canSetPageSize: !empty && !!sizeControl && sizeControl.value !== '90'
       }
@@ -220,5 +273,5 @@
     return true;
   }
 
-  globalThis.__slaiAttendance = { findAttendanceUrl, extractAttendance, extractSwipeRecords, extractSwipePage, setSwipePageSize, advanceSwipePage };
+  globalThis.__slaiAttendance = { findAttendanceUrl, findRecentSwipeUrl, extractAttendance, extractSwipeRecords, extractSwipePage, setSwipePageSize, advanceSwipePage };
 })();

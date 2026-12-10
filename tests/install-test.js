@@ -2,7 +2,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const assert = require("node:assert/strict");
-const { unzipSync } = require("fflate");
+const { unzipSync, zipSync } = require("fflate");
+const { deploy } = require("../scripts/update-local");
 const { chromium } = require("playwright");
 const { swipeData, swipeHtml } = require("./swipe-fixture");
 const root = path.resolve(__dirname, "..");
@@ -57,15 +58,23 @@ const root = path.resolve(__dirname, "..");
         visitedPages.push(number);
         if (route.request().resourceType() === "document") {
           assert.equal(url.searchParams.get('pageSize'), '90');
-          const html = swipeHtml(testDate, { mode, pageSizeControl: mode === 'wide', emptyCount: false });
+          if (mode.startsWith('recent-')) {
+            assert.equal(url.searchParams.get('swipeDate'), null);
+            assert.equal(url.searchParams.get('userNo'), null);
+          }
+          const html = swipeHtml(testDate, {
+            mode: mode === 'recent-wide' ? 'wide' : mode, pageSizeControl: ['wide', 'recent-wide'].includes(mode),
+            emptyCount: false, start: mode.startsWith('recent-') ? '2030-04-01' : testDate,
+            end: mode === 'recent-short' ? '2030-04-07' : testDate
+          });
           return route.fulfill({ contentType: "text/html; charset=utf-8", body: mode === "script-url" ? html.replaceAll('href="javascript:;"', 'href="javascript:window.PRIVATE_FIXTURE = true"') : html });
         }
         await new Promise(resolve => setTimeout(resolve, 300));
         if (mode === "timeout") return route.fulfill({ status: 503, body: "Simulated page failure" });
-        if (mode === 'wide') assert.equal(url.searchParams.get('pageSize'), '90');
-        return route.fulfill({ json: swipeData(number, mode, Number(url.searchParams.get('pageSize') || 10)) });
+        if (['wide', 'recent-wide'].includes(mode)) assert.equal(url.searchParams.get('pageSize'), '90');
+        return route.fulfill({ json: swipeData(number, mode === 'recent-wide' ? 'wide' : mode, Number(url.searchParams.get('pageSize') || 10)) });
       }
-      return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<a href="/a/edu/acm/swipe/attendList">学生考勤统计查询</a>' });
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: '<a href="/a/edu/acm/swipe/attendList">学生考勤统计查询</a>' + (mode.startsWith('recent-') ? '<a href="/a/edu/acm/swipe/list">学生进出历史记录</a>' : '') });
     });
     await context.route("https://sts.slai.edu.cn/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>模拟学校登录页</h1>" }));
     // Load after routing is installed, using the browser's extension test API.
@@ -131,15 +140,15 @@ const root = path.resolve(__dirname, "..");
     const school = await context.newPage();
     await watchSecurity(school);
     const summaryUrl = "https://stu.slai.edu.cn/a/edu/acm/swipe/attendList";
-    async function refreshFixture() {
+    async function refreshFixture(entryUrl = summaryUrl) {
       visitedPages.length = 0;
       await worker.evaluate(async () => saveState({ ...await getState(), status: "loading" }));
-      await school.goto(summaryUrl);
+      await school.goto(entryUrl);
       return worker.evaluate(async url => {
         const [tab] = await chrome.tabs.query({ url });
         await scrapeAttendance({ sourceTabId: tab.id });
         return getState();
-      }, summaryUrl);
+      }, entryUrl);
     }
     const complete = await refreshFixture();
     assert.equal(complete.status, "ok");
@@ -191,7 +200,8 @@ const root = path.resolve(__dirname, "..");
     assert.match(await page.locator("#diagnosticReport").innerText(), /目标页：第 2 页/);
     assert.match(await page.locator("#diagnosticReport").innerText(), /预期总数：23 条/);
     assert.match(await page.locator("#diagnosticReport").innerText(), /等待上限：15 秒/);
-    assert.equal((await worker.evaluate(() => chrome.alarms.getAll())).length, 1);
+    assert.deepEqual(await worker.evaluate(async () => (await chrome.alarms.getAll()).map(alarm => alarm.name).sort()),
+      ["slai-attendance-refresh", "slai-local-update"]);
 
     mode = "changed";
     const changed = await refreshFixture();
@@ -217,6 +227,35 @@ const root = path.resolve(__dirname, "..");
     assert.equal(await school.locator('.layui-laypage-limits select').inputValue(), '90');
     await page.waitForFunction(() => document.querySelector('#todayDuration').textContent === '03:00:00');
 
+    mode = 'recent-short';
+    const short = await refreshFixture('https://stu.slai.edu.cn/a');
+    assert.equal(short.status, 'partial');
+    assert.equal(short.diagnostic.code, 'SWIPE_FILTERED');
+    assert.deepEqual(short.lastCompleteToday, wide.lastCompleteToday);
+    await page.waitForFunction(() => document.querySelector('#diagnosticReport').textContent.includes('SWIPE_FILTERED'));
+    if (!await page.locator('#copyDiagnostic').isVisible()) await page.locator('#diagnosticDetails summary').click();
+    await page.locator('#copyDiagnostic').click();
+    await page.waitForFunction(() => window.copiedDiagnostic?.includes('SWIPE_FILTERED'));
+    const filterReport = await page.evaluate(() => window.copiedDiagnostic);
+    assert.match(filterReport, /未覆盖本次考勤/);
+    assert.match(filterReport, /需要覆盖：2030-04-08 至 2030-04-08/);
+    assert.match(filterReport, /页面结束日期：2030-04-07/);
+    assert.match(filterReport, /当前页已识别：10 条/);
+    assert(!/PRIVATE_FIXTURE|000000000|https:/.test(filterReport + JSON.stringify(short)));
+
+    mode = 'recent-wide';
+    const recent = await refreshFixture('https://stu.slai.edu.cn/a');
+    assert.equal(recent.status, 'ok'); assert.equal(recent.todaySwipes.length, 6);
+    assert.deepEqual(visitedPages, [1, 1, 2], 'Final ZIP must discover history and resize 93 records to 90 rows/page');
+    assert.equal(await school.locator('.layui-laypage-limits select').inputValue(), '90');
+    assert.equal(new URL(school.url()).searchParams.get('swipeDate'), null);
+    assert.equal(new URL(school.url()).searchParams.get('userNo'), null);
+    assert(!JSON.stringify(recent).includes('https:'));
+    assert.equal(recent.diagnostic, null);
+    assert.deepEqual(recent.lastCompleteToday.history, { start: '2030-04-01', end: '2030-04-08', pages: 2, rows: 93, pageSize: 90 });
+    await page.waitForFunction(() => document.querySelector('#dataSource').textContent.includes('已读完 2 页，共 93 条，每页 90 条'));
+    await page.locator('#diagnosticCard').waitFor({ state: 'hidden' });
+
     mode = "auth-on-swipes";
     const expired = await refreshFixture();
     assert.equal(expired.status, "auth");
@@ -233,6 +272,42 @@ const root = path.resolve(__dirname, "..");
     assert(!JSON.stringify(recovered).includes("000000000"));
     await page.locator("#diagnosticCard").waitFor({ state: "hidden" });
     assert.deepEqual(securityErrors, []);
+    // Only the temporary test copy receives a synthetic next version. Chrome
+    // must detect the local replacement, reload itself and retain storage/ID.
+    // CDP can initially load a test extension without developer mode, but
+    // Chrome disables it on reload in that case. Match an unpacked install
+    // in this disposable profile, leaving the user's browser untouched.
+    const settings = await context.newPage();
+    await settings.goto('chrome://extensions');
+    const developerMode = settings.locator('extensions-toolbar #devMode');
+    if (!await developerMode.evaluate(toggle => toggle.checked)) await developerMode.click();
+    await settings.close();
+    const popupPage = context.pages().find(p => p !== page && p.url() === `chrome-extension://${id}/widget.html`);
+    assert(popupPage, 'Expected an existing widget before the background update');
+    await worker.evaluate(async () => saveState({ ...await getState(), status: 'auth' }));
+    const nextVersion = '65000.0.1';
+    const next = { ...JSON.parse(Buffer.from(data['manifest.json'])), version: nextVersion };
+    const fixtureZip = zipSync({ ...data, 'manifest.json': Buffer.from(JSON.stringify(next)) });
+    const names = require('../release-files.json').archive;
+    assert.throws(() => deploy(extension, fixtureZip, names.slice(1)), /Unexpected ZIP contents/);
+    assert.equal(await worker.evaluate(() => checkLocalUpdate()), false);
+    assert.deepEqual(deploy(extension, fixtureZip, names), { from: version, to: nextVersion });
+    assert.throws(() => deploy(extension, fixtureZip, names), /Increase the version/);
+    const reloaded = context.waitForEvent('serviceworker', { predicate: w => w.url() === worker.url(), timeout: 20000 });
+    await worker.evaluate(when => chrome.alarms.create('slai-local-update', { when }), Date.now() + 500);
+    const newWorker = await reloaded;
+    assert.equal(await newWorker.evaluate(() => chrome.runtime.id), id);
+    assert.equal(await newWorker.evaluate(() => chrome.runtime.getManifest().version), nextVersion);
+    const restored = await newWorker.evaluate(() => getState());
+    assert.equal(restored.status, 'auth');
+    assert.deepEqual(restored.lastCompleteToday, recovered.lastCompleteToday);
+    assert.equal(await newWorker.evaluate(() => checkLocalUpdate()), false);
+    await popupPage.waitForURL(`chrome-extension://${id}/widget.html`);
+    await popupPage.waitForFunction(version => {
+      try { return chrome.runtime.getManifest().version === version && !!document.querySelector('#authCard:not(.hidden)'); }
+      catch { return false; } // Old extension context while the widget reconnects.
+    }, nextVersion);
+    console.log("Verified local in-place deployment, Chrome alarm reload, same ID, paused login and retained snapshot.");
     console.log("ZIP installation passed: real extension scripting, 23-row Layui pagination, detailed timeout/count diagnostics through storage and UI, login redirects, recovery and auth pause. All school responses were simulated.");
   } finally {
     if (context) await context.close();

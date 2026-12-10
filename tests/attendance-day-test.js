@@ -24,6 +24,7 @@ function harness({ instant, pages, onRead = () => {}, summaryMonth = "2030-04", 
   context.delay = async ms => delays.push(ms);
   context.runReader = async (_id, method) => {
     if (method === "findAttendanceUrl") return "https://stu.slai.edu.cn/a/edu/acm/swipe/attendList";
+    if (method === "findRecentSwipeUrl") return null;
     if (method === "extractAttendance") return { ready: true, studentNumber: "000000000", month: summaryMonth, days: [] };
     if (method === "advanceSwipePage") { page++; return true; }
     const date = new URL(url).searchParams.get("swipeDate");
